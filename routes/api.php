@@ -3,6 +3,7 @@
 use App\Http\Controllers\Api\AuthController;
 use App\Http\Controllers\Api\FileActivityLogController;
 use App\Http\Controllers\Api\FileController;
+use App\Http\Controllers\Api\HostHealthController;
 use App\Http\Controllers\Api\PermissionController;
 use App\Http\Controllers\Api\SanjadConnectorController;
 use App\Http\Controllers\Api\UserController;
@@ -62,6 +63,9 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::get('/sanjad/classes/{sanjadClass}/permissions', [SanjadConnectorController::class, 'classPermissions']);
     Route::post('/sanjad/classes/{sanjadClass}/permissions', [SanjadConnectorController::class, 'grantClassPermission']);
     Route::delete('/sanjad/classes/{sanjadClass}/permissions', [SanjadConnectorController::class, 'revokeClassPermission']);
+
+    Route::get('/host-health', [HostHealthController::class, 'index']);
+    Route::delete('/host-health/temp-uploads', [HostHealthController::class, 'clearTempUploads']);
 });
 
 // روت ورودی که سرور سنجاد برای گرفتن فایل‌های یک کلاس صدا می‌زند (محافظت شده با میدلور اختصاصی)

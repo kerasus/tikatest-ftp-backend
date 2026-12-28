@@ -15,6 +15,8 @@ return [
 
     'default' => env('FILESYSTEM_DISK', 'local'),
 
+    'host_quota_gb' => (float) env('HOST_DISK_QUOTA_GB', 1),
+
     /*
     |--------------------------------------------------------------------------
     | Filesystem Disks
