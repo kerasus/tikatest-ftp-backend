@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use Exception;
+use App\Exceptions\UploadFinalizingException;
 use App\Services\SanjadSyncService;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Storage;
@@ -340,7 +341,7 @@ class FileTransferService
 
         if (!flock($handle, LOCK_EX | LOCK_NB)) {
             fclose($handle);
-            throw new Exception('پردازش نهایی این فایل در حال انجام است.');
+            throw new UploadFinalizingException('پردازش نهایی این فایل در حال انجام است.');
         }
 
         return $handle;

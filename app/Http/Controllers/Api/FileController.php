@@ -7,6 +7,7 @@ use App\Traits\ApiResponse;
 use Illuminate\Http\Request;
 use App\Enums\PermissionAction;
 use App\Enums\FileActivityStatus;
+use App\Exceptions\UploadFinalizingException;
 use App\Services\PermissionService;
 use Illuminate\Support\Facades\Auth;
 use App\Http\Controllers\Controller;
@@ -173,24 +174,30 @@ class FileController extends Controller
             // ۳. اگر آخرین تکه بود، عملیات انتقال به FTP را آغاز کن
 //            if ($receivedCount == $request->total_chunks) {
             if ($status['complete']) {
-                $result = $this->transferService->finalizeAndTransfer(
-                    $request->upload_id,
-                    $request->total_chunks,
-                    $request->filename,
-                    $destinationPath
-                );
+                try {
+                    $result = $this->transferService->finalizeAndTransfer(
+                        $request->upload_id,
+                        $request->total_chunks,
+                        $request->filename,
+                        $destinationPath
+                    );
 
-                $this->flushDirectory($destinationPath);
+                    $this->flushDirectory($destinationPath);
 
-                $this->activityLogger->log('upload', FileActivityStatus::SUCCESS, [
-                    'path'        => "{$destinationPath}/{$request->filename}",
-                    'file_name'   => $request->filename,
-                    'upload_id'   => $request->upload_id,
-                    'file_size'   => $result['size'] ?? null,
-                ]);
+                    $this->activityLogger->log('upload', FileActivityStatus::SUCCESS, [
+                        'path'        => "{$destinationPath}/{$request->filename}",
+                        'file_name'   => $request->filename,
+                        'upload_id'   => $request->upload_id,
+                        'file_size'   => $result['size'] ?? null,
+                    ]);
 
-                $response['complete'] = true;
-                $response['file_info'] = $result;
+                    $response['complete'] = true;
+                    $response['file_info'] = $result;
+                } catch (UploadFinalizingException $e) {
+                    // درخواست هم‌زمان دیگر در حال نهایی‌سازی و انتقال فایل به FTP است
+                    $response['complete'] = false;
+                    $response['finalizing'] = true;
+                }
             }
 
             return $this->respondWithSuccess($response);

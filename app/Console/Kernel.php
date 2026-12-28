@@ -2,6 +2,7 @@
 
 namespace App\Console;
 
+use App\Services\HostHealthService;
 use Illuminate\Console\Scheduling\Schedule;
 use Illuminate\Foundation\Console\Kernel as ConsoleKernel;
 
@@ -14,7 +15,11 @@ class Kernel extends ConsoleKernel
     {
         // اجرای دستور پاکسازی هر ساعت
         $schedule->command('uploads:cleanup')->hourly();
-        // $schedule->command('inspire')->hourly();
+
+        // بررسی خودکار فضای دیسک و پاکسازی temp_uploads در صورت پر شدن بیش از ۹۰ درصد
+        $schedule->call(function (HostHealthService $hostHealthService): void {
+            $hostHealthService->cleanupTempUploadsIfDiskFull(90.0, true);
+        })->name('host-health-auto-cleanup-temp-uploads')->everyFifteenMinutes()->withoutOverlapping();
     }
 
     /**

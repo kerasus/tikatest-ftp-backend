@@ -73,6 +73,34 @@ class HostHealthService
     }
 
     /**
+     * Check disk usage and automatically clear temp_uploads when usage exceeds the threshold.
+     *
+     * @return array{cleaned: bool, used_percentage: float, threshold_percentage: float, cleanup_result?: array<string, mixed>}
+     */
+    public function cleanupTempUploadsIfDiskFull(float $thresholdPercentage = 90.0, bool $forceRefresh = true): array
+    {
+        $metrics = $this->getDiskUsageMetrics($forceRefresh);
+        $usedPercentage = $metrics['used_percentage'];
+
+        if ($usedPercentage > $thresholdPercentage) {
+            $cleanupResult = $this->clearTempUploads();
+
+            return [
+                'cleaned' => true,
+                'used_percentage' => $usedPercentage,
+                'threshold_percentage' => $thresholdPercentage,
+                'cleanup_result' => $cleanupResult,
+            ];
+        }
+
+        return [
+            'cleaned' => false,
+            'used_percentage' => $usedPercentage,
+            'threshold_percentage' => $thresholdPercentage,
+        ];
+    }
+
+    /**
      * Check that APP_DEBUG is disabled in production.
      */
     protected function checkDebugMode(): array
@@ -253,29 +281,19 @@ class HostHealthService
     protected function checkDiskSpace(bool $forceRefresh = false): array
     {
         try {
-            $defaultQuotaGb = (float) config('filesystems.host_quota_gb', 5);
-            $projectPath = base_path();
-            $homePath = $this->resolveHomePath($projectPath);
+            $metrics = $this->getDiskUsageMetrics($forceRefresh);
+            $usedPercentage = $metrics['used_percentage'];
 
-            if ($forceRefresh) {
-                Cache::forget('server_disk_usage_info');
+            $autoCleanup = null;
+            if ($usedPercentage > 90) {
+                $autoCleanup = $this->clearTempUploads();
+                $metrics = $this->getDiskUsageMetrics(true);
+                $usedPercentage = $metrics['used_percentage'];
             }
 
-            $usage = Cache::remember('server_disk_usage_info', 7200, function () use ($homePath, $projectPath, $defaultQuotaGb) {
-                return $this->calculateDiskUsage($homePath, $projectPath, $defaultQuotaGb);
-            });
-
-            $usedBytes = (float) ($usage['used_bytes'] ?? 0);
-            $quotaBytes = (float) ($usage['quota_bytes'] ?? 0);
-
-            if ($quotaBytes <= 0) {
-                $quotaBytes = $defaultQuotaGb * 1024 * 1024 * 1024;
-            }
-
-            $quotaGb = round($quotaBytes / (1024 * 1024 * 1024), 2);
-            $usedGb = round($usedBytes / (1024 * 1024 * 1024), 2);
-            $freeGb = max(0, round($quotaGb - $usedGb, 2));
-            $usedPercentage = ($quotaBytes > 0) ? round(($usedBytes / $quotaBytes) * 100, 1) : 0;
+            $quotaGb = $metrics['total_gb'];
+            $usedGb = $metrics['used_gb'];
+            $freeGb = $metrics['free_gb'];
 
             $summaryText = $usedPercentage < 1 && $usedGb > 0
                 ? "{$usedPercentage}% (~{$usedGb} GB)"
@@ -286,9 +304,13 @@ class HostHealthService
                 'used_gb' => $usedGb,
                 'free_gb' => $freeGb,
                 'total_gb' => $quotaGb,
-                'source' => $usage['source'] ?? 'filesystem',
-                'scanned_path' => $usage['path'] ?? $homePath,
+                'source' => $metrics['source'],
+                'scanned_path' => $metrics['scanned_path'],
             ];
+
+            if ($autoCleanup !== null) {
+                $meta['auto_cleanup'] = $autoCleanup;
+            }
 
             if ($usedPercentage >= 90) {
                 return $this->makeResult(
@@ -328,6 +350,47 @@ class HostHealthService
                 notificationMessage: 'خطا در بررسی سهمیه هاست: ' . $e->getMessage(),
             );
         }
+    }
+
+    /**
+     * Calculate normalized disk usage metrics.
+     *
+     * @return array{used_percentage: float, used_gb: float, free_gb: float, total_gb: float, source: string, scanned_path: string}
+     */
+    protected function getDiskUsageMetrics(bool $forceRefresh = false): array
+    {
+        $defaultQuotaGb = (float) config('filesystems.host_quota_gb', 5);
+        $projectPath = base_path();
+        $homePath = $this->resolveHomePath($projectPath);
+
+        if ($forceRefresh) {
+            Cache::forget('server_disk_usage_info');
+        }
+
+        $usage = Cache::remember('server_disk_usage_info', 7200, function () use ($homePath, $projectPath, $defaultQuotaGb) {
+            return $this->calculateDiskUsage($homePath, $projectPath, $defaultQuotaGb);
+        });
+
+        $usedBytes = (float) ($usage['used_bytes'] ?? 0);
+        $quotaBytes = (float) ($usage['quota_bytes'] ?? 0);
+
+        if ($quotaBytes <= 0) {
+            $quotaBytes = $defaultQuotaGb * 1024 * 1024 * 1024;
+        }
+
+        $quotaGb = round($quotaBytes / (1024 * 1024 * 1024), 2);
+        $usedGb = round($usedBytes / (1024 * 1024 * 1024), 2);
+        $freeGb = max(0, round($quotaGb - $usedGb, 2));
+        $usedPercentage = ($quotaBytes > 0) ? round(($usedBytes / $quotaBytes) * 100, 1) : 0;
+
+        return [
+            'used_percentage' => $usedPercentage,
+            'used_gb' => $usedGb,
+            'free_gb' => $freeGb,
+            'total_gb' => $quotaGb,
+            'source' => $usage['source'] ?? 'filesystem',
+            'scanned_path' => $usage['path'] ?? $homePath,
+        ];
     }
 
     /**

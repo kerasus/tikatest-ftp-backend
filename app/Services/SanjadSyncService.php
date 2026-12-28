@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Models\SanjadClass;
+use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Cache;
@@ -24,7 +25,13 @@ class SanjadSyncService
             ->withHeaders([
                 'X-School-Service-Key' => $token,
             ])
-            ->timeout(15)
+            ->withOptions([
+                // Prevent cURL DNS timeouts on hosts with broken/unrouted IPv6
+                'force_ip_resolve' => 'v4',
+            ])
+            ->connectTimeout(10)
+            ->timeout(20)
+            ->retry(2, 500, fn (\Exception $exception) => $exception instanceof ConnectionException)
             ->get($address);
 
         $response->throw();
@@ -94,10 +101,6 @@ class SanjadSyncService
      */
     public function getClassesFilesTree(array $sanjadClassIds): array
     {
-        $correlationId = request()->header('X-Correlation-Id', 'n/a');
-        \Log::withContext(['correlation_id' => $correlationId]);
-
-        $t0 = hrtime(true);
         $validClassIds = array_values(array_unique(array_filter($sanjadClassIds, fn($id) => is_numeric($id) && $id > 0)));
 
         if (empty($validClassIds)) {
@@ -107,25 +110,18 @@ class SanjadSyncService
             ];
         }
 
-        // ۱. زمان‌سنجی کوئری دیتابیس
-        $tDb = hrtime(true);
         $classes = SanjadClass::query()
             ->with(['permissions' => function ($q) {
                 $q->where('name', 'like', 'read#%');
             }])
             ->whereIn('sanjad_class_id', $validClassIds)
             ->get();
-        $dbMs = (int) ((hrtime(true) - $tDb) / 1e6);
 
         $tree = [];
         $ftpPathCache = [];
-        $ftpTimings = [];
-        $permissionCount = 0;
 
         foreach ($classes as $class) {
             foreach ($class->permissions as $permission) {
-                $permissionCount++;
-
                 $segments = explode('#', $permission->name);
                 if (count($segments) !== 4 || $segments[0] !== 'read') {
                     continue;
@@ -136,9 +132,7 @@ class SanjadSyncService
 
                 // اگر قبلاً در همین ریکوئست پردازش نشده
                 if (!array_key_exists($relativePath, $ftpPathCache)) {
-                    $tFtp = hrtime(true);
                     $cacheKey = self::getFtpCacheKey($relativePath);
-                    $fromPersistentCache = Cache::has($cacheKey);
 
                     try {
                         // کش ۱۲ ساعته برای درختی که خواسته بودی
@@ -148,21 +142,8 @@ class SanjadSyncService
                             return $res;
                         });
 
-                        $ftpMs = (int) ((hrtime(true) - $tFtp) / 1e6);
-                        $ftpTimings[] = [
-                            'path'   => $relativePath,
-                            'ms'     => $ftpMs,
-                            'cached' => $fromPersistentCache,
-                        ];
-
                         $ftpPathCache[$relativePath] = $pathResult;
                     } catch (\Throwable $e) {
-                        $ftpMs = (int) ((hrtime(true) - $tFtp) / 1e6);
-                        $ftpTimings[] = [
-                            'path'   => $relativePath,
-                            'ms'     => $ftpMs,
-                            'status' => 'error',
-                        ];
                         Log::warning("خطا در خواندن مسیر FTP {$relativePath}: " . $e->getMessage());
                         $ftpPathCache[$relativePath] = [
                             'current_path' => $relativePath,
@@ -200,19 +181,6 @@ class SanjadSyncService
                 }
             }
         }
-
-        $totalMs = (int) ((hrtime(true) - $t0) / 1e6);
-
-        // مرتب‌سازی کندترین مسیرها
-        usort($ftpTimings, fn($a, $b) => $b['ms'] <=> $a['ms']);
-
-        \Log::info('krasus.tree.summary', [
-            'total_ms'        => $totalMs,
-            'db_ms'           => $dbMs,
-            'ftp_calls_count' => count($ftpTimings),
-            'permissions_tot' => $permissionCount,
-            'slowest_paths'   => array_slice($ftpTimings, 0, 5),
-        ]);
 
         return [
             'class_ids' => $validClassIds,
