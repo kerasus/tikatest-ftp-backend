@@ -65,6 +65,7 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::delete('/sanjad/classes/{sanjadClass}/permissions', [SanjadConnectorController::class, 'revokeClassPermission']);
 
     Route::get('/host-health', [HostHealthController::class, 'index']);
+    Route::post('/host-health/optimize', [HostHealthController::class, 'runOptimize']);
     Route::delete('/host-health/temp-uploads', [HostHealthController::class, 'clearTempUploads']);
 });
 
